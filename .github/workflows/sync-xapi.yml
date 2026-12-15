@@ -1,0 +1,76 @@
+name: Renovar XAPI JuicyAds
+
+on:
+  schedule:
+    - cron: "*/30 * * * *"
+  workflow_dispatch:
+
+jobs:
+  capturar-xapi:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Configurar Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Instalar Playwright y Chromium
+        run: |
+          npm init -y
+          npm install playwright
+          npx playwright install chromium
+
+      - name: Extraer XAPI con clic real y enviar al Worker
+        run: |
+          node -e '
+          const { chromium } = require("playwright");
+
+          (async () => {
+            const browser = await chromium.launch({ headless: true });
+            const context = await browser.newContext({
+              userAgent: "Mozilla/5.0 (Linux; Android 14; SM-S928B) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36",
+              viewport: { width: 390, height: 844 }
+            });
+            const page = await context.newPage();
+
+            let xapiCapturada = null;
+
+            context.on("page", async (popup) => {
+              const u = popup.url();
+              if (/xapi\.juicyads\.com/i.test(u)) xapiCapturada = u;
+              await popup.close().catch(() => {});
+            });
+
+            page.on("request", (req) => {
+              const u = req.url();
+              if (/^https?:\/\/xapi\.juicyads\.com\/.+/i.test(u)) {
+                xapiCapturada = u;
+              }
+            });
+
+            await page.goto("https://www.nudeselfies.online/", { waitUntil: "networkidle" });
+            await page.waitForTimeout(1500);
+
+            const btn18 = page.locator("#btnEnter18");
+            if (await btn18.isVisible()) {
+              await btn18.click();
+            } else {
+              await page.mouse.click(195, 400);
+            }
+
+            await page.waitForTimeout(3000);
+
+            if (xapiCapturada) {
+              const res = await fetch("https://www.nudeselfies.online/r/auto-xapi", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ url: xapiCapturada })
+              });
+              console.log("Sincronizado:", await res.json());
+            } else {
+              console.log("No salto xapi en esta ejecucion (posible filtro de IP datacenter).");
+            }
+
+            await browser.close();
+          })();
+          '
